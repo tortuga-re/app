@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { readFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import { findLiveTvMediaFilePath } from "@/lib/live-tv/media-storage";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   props: { params: Promise<{ kind: string; fileName: string }> }
 ) {
   const { kind, fileName } = await props.params;
@@ -18,38 +20,12 @@ export async function GET(
   );
 
   if (!filePath) {
-    try {
-      const prodUrl = `https://app.tortugabay.it/live-tv-media/${kind}/${fileName}`;
-      const prodRes = await fetch(prodUrl);
-      if (prodRes.ok) {
-        const fileBuffer = Buffer.from(await prodRes.arrayBuffer());
-        const contentType = prodRes.headers.get("content-type") || (kind === "video" ? "video/mp4" : "image/jpeg");
-
-        // Cache file to local disk
-        import("node:fs/promises").then(async ({ mkdir, writeFile }) => {
-          const path = await import("node:path");
-          const localDir = path.join(process.cwd(), "public", "live-tv-media", kind);
-          await mkdir(localDir, { recursive: true });
-          await writeFile(path.join(localDir, fileName), fileBuffer);
-        }).catch(() => {});
-
-        return new NextResponse(fileBuffer, {
-          headers: {
-            "Content-Type": contentType,
-            "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
-            "Accept-Ranges": "bytes",
-          },
-        });
-      }
-    } catch (proxyErr) {
-      console.warn("[live-tv-media proxy] Error:", proxyErr);
-    }
-
     return new NextResponse("Not Found", { status: 404 });
   }
 
   try {
-    const fileBuffer = await readFile(filePath);
+    const file = await stat(filePath);
+    const fileSize = file.size;
     const ext = fileName.split(".").pop()?.toLowerCase();
     const mimeType =
       ext === "webp"
@@ -64,9 +40,38 @@ export async function GET(
         ? "video/webm"
         : "image/jpeg";
 
-    return new NextResponse(fileBuffer, {
+    const range = request.headers.get("range");
+    if (range) {
+      const [startValue, endValue] = range.replace(/^bytes=/, "").split("-");
+      const start = Number.parseInt(startValue, 10);
+      const end = endValue ? Number.parseInt(endValue, 10) : fileSize - 1;
+
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || start >= fileSize || end >= fileSize) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${fileSize}` },
+        });
+      }
+
+      const stream = Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream;
+      return new NextResponse(stream, {
+        status: 206,
+        headers: {
+          "Content-Type": mimeType,
+          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+          "Content-Length": String(end - start + 1),
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        },
+      });
+    }
+
+    const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+    return new NextResponse(stream, {
       headers: {
         "Content-Type": mimeType,
+        "Content-Length": String(fileSize),
+        "Accept-Ranges": "bytes",
         "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
       },
     });

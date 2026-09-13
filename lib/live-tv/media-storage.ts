@@ -172,7 +172,10 @@ export const findLiveTvMediaFilePath = async (
   fileName: string,
 ) => {
   const targetDirs = [
-    EXTERNAL_MEDIA_DIR ? path.join(EXTERNAL_MEDIA_DIR, mediaKind) : null,
+    // On Hostinger uploads are written to the shared directory even when the
+    // environment variable is not explicitly set. Read from that same
+    // location so a new Node.js build does not make existing media disappear.
+    getExternalMediaDir() ? path.join(getExternalMediaDir(), mediaKind) : null,
     path.join(process.cwd(), "public", "live-tv-media", mediaKind),
   ].filter((value): value is string => Boolean(value));
 
