@@ -19,6 +19,8 @@ import type { LiveGameState } from "@/lib/live-game";
 import { useOnPremiseAccess } from "@/lib/on-premise-access";
 import { useCustomerIdentity } from "@/lib/customer-identity";
 
+import { useLiveGame } from "@/lib/use-live-game";
+
 const weekdayCodes = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 } as const;
 
 export type LivePageTab = "saluti" | "bottiglia" | "canzoni";
@@ -28,7 +30,7 @@ export function TonightExperience() {
   const { hasAccess } = useOnPremiseAccess();
   const { identity } = useCustomerIdentity();
   const { openBooking, showBookingButton, bookingCtaRef } = useBookingOverlay();
-  const [liveGame, setLiveGame] = useState<LiveGameState | null>(null);
+  const { game: liveGame } = useLiveGame();
   const [songVotingAdminEnabled, setSongVotingAdminEnabled] = useState(false);
   const [showGreetingModal, setShowGreetingModal] = useState(false);
   const [activeTab, setActiveTab] = useState<LivePageTab | null>("bottiglia");
@@ -41,11 +43,6 @@ export function TonightExperience() {
         setActiveTab(tabParam);
       }
     }
-
-    void fetch("/api/live-game")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body) => setLiveGame(body?.game ?? null))
-      .catch(() => setLiveGame(null));
 
     void fetch("/api/serata-live/canzoni")
       .then((response) => (response.ok ? response.json() : null))

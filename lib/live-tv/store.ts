@@ -335,14 +335,21 @@ const writeSupabaseState = async (state: LiveTvState) => {
   }
 };
 
+let cachedLiveTvState: LiveTvState | null = null;
+let lastLiveTvFetch = 0;
+const LIVE_TV_CACHE_TTL_MS = 2000;
+
 export const getLiveTvState = async (): Promise<LiveTvState> => {
+  const now = Date.now();
+  if (cachedLiveTvState && now - lastLiveTvFetch < LIVE_TV_CACHE_TTL_MS) {
+    return cachedLiveTvState;
+  }
+
   const storedState = (await readSupabaseState()) ?? createInitialState();
   const normalized = applyScheduledStageState(normalizeState(storedState));
 
-  if (JSON.stringify(normalized) !== JSON.stringify(storedState)) {
-    await writeSupabaseState(normalized);
-  }
-
+  cachedLiveTvState = normalized;
+  lastLiveTvFetch = now;
   return normalized;
 };
 

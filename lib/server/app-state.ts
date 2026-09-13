@@ -43,7 +43,15 @@ const toRecord = (row: Record<string, unknown>): AppStateRecord => ({
   updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
 });
 
+const memoryCache = new Map<string, { value: string; timestamp: number }>();
+const CACHE_TTL_MS = 2500; // 2.5s cache in-memory per assorbire picchi concorrenti
+
 export const getAppStateValue = async (key: string): Promise<string | null> => {
+  const cached = memoryCache.get(key);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   try {
     const admin = getSupabaseAdmin();
     const { data, error } = await admin
@@ -53,17 +61,24 @@ export const getAppStateValue = async (key: string): Promise<string | null> => {
       .maybeSingle();
 
     if (!error && data?.value) {
-      return String(data.value);
+      const val = String(data.value);
+      memoryCache.set(key, { value: val, timestamp: Date.now() });
+      return val;
     }
   } catch {
     // Fallback su file locale
   }
 
   const localData = readLocalAppStateFile();
-  return localData[key] ?? null;
+  const localVal = localData[key] ?? null;
+  if (localVal !== null) {
+    memoryCache.set(key, { value: localVal, timestamp: Date.now() });
+  }
+  return localVal;
 };
 
 export const setAppStateValue = async (key: string, value: string) => {
+  memoryCache.set(key, { value, timestamp: Date.now() });
   const updatedAt = new Date().toISOString();
 
   try {

@@ -105,7 +105,6 @@ const getActivity = async (email: string): Promise<ActivityRow[]> => {
 };
 
 export async function evaluateCustomerAchievements(email: string, profile?: ProfileResponse): Promise<{ achievementIds: string[]; achievementViews: AchievementView[] }> {
-  if (profile) await recordProfileLatestVisit(email, profile).catch(() => undefined);
   const [currentIds, activity] = await Promise.all([getCustomerAchievements(email), getActivity(email).catch(() => [])]);
   const formats = tortugaInfoConfig.eveningProgram.map((format) => ({ id: format.id, title: format.title, weekday: format.weekday }));
   const visitDates = activity.filter((item) => item.activity_type === "visit").map((item) => item.occurred_at);
@@ -127,7 +126,13 @@ export async function evaluateCustomerAchievements(email: string, profile?: Prof
     : [];
   const newIds = [...new Set([...specialIds, ...activityMissionIds, ...completionId])]
     .filter((id) => !currentIds.includes(id));
-  await persistUnlocks(email, newIds);
+  
+  if (newIds.length > 0) {
+    await persistUnlocks(email, newIds).catch((err) => {
+      console.warn("[Achievements] Non-blocking unlock error:", err);
+    });
+  }
+
   const achievementIds = [...new Set([...currentIds, ...newIds])];
   const finalEvaluations = evaluateSpecialAchievements({ visitDates, eventKeys, unlockedIds: achievementIds, formats });
   return { achievementIds, achievementViews: buildAchievementViews(specialDefinitions, finalEvaluations) };

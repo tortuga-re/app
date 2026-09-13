@@ -5,9 +5,11 @@ import { Gamepad2, Wifi, ChevronRight, Sparkles, Copy, Check } from "lucide-reac
 import { liveGames, type LiveGameId, type LiveGameState } from "@/lib/live-game";
 import { useDemoScenario } from "@/components/demo-scenario-provider";
 
+import { useLiveGame } from "@/lib/use-live-game";
+
 export function LiveGameCard({ activeGameProp, alwaysShow = false }: { activeGameProp?: LiveGameId | null; alwaysShow?: boolean }) {
   const { scenario } = useDemoScenario();
-  const [liveGame, setLiveGame] = useState<LiveGameState | null>(null);
+  const { game: liveGame } = useLiveGame();
   const [copiedPassword, setCopiedPassword] = useState(false);
 
   const wifiSsid = "Tortuga";
@@ -18,24 +20,6 @@ export function LiveGameCard({ activeGameProp, alwaysShow = false }: { activeGam
     setCopiedPassword(true);
     setTimeout(() => setCopiedPassword(false), 2500);
   };
-
-  useEffect(() => {
-    if (activeGameProp !== undefined) return;
-
-    const fetchLiveGame = async () => {
-      try {
-        const res = await fetch("/api/live-game");
-        if (res.ok) {
-          const data = await res.json();
-          setLiveGame(data.game ?? null);
-        }
-      } catch (err) {
-        console.error("Errore lettura gioco live:", err);
-      }
-    };
-
-    void fetchLiveGame();
-  }, [activeGameProp]);
 
   const activeGame = scenario.enabled
     ? scenario.demoLiveGame === "none"

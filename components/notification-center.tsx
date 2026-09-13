@@ -32,9 +32,11 @@ const readStoredNotices = (): ReadNoticesByOwner => {
   }
 };
 
+import { useLiveGame } from "@/lib/use-live-game";
+
 export function NotificationCenter() {
   const [open, setOpen] = useState(false);
-  const [game, setGame] = useState<LiveGameState | null>(null);
+  const { game, refresh: refreshLiveGame } = useLiveGame();
   const [readNoticesByOwner, setReadNoticesByOwner] = useState<ReadNoticesByOwner>(readStoredNotices);
   const customer = useCurrentCustomerStatus();
   const { scenario } = useDemoScenario();
@@ -42,13 +44,6 @@ export function NotificationCenter() {
     ? "demo"
     : customer.profile?.contact?.CodiceContatto ?? customer.profile?.query ?? "guest";
   const dismissedNoticeIds = readNoticesByOwner[notificationOwner] ?? [];
-
-  const refreshLiveGame = useCallback(() => {
-    return fetch("/api/live-game")
-      .then((response) => response.ok ? response.json() : null)
-      .then((body) => setGame(body?.game ?? null))
-      .catch(() => setGame(null));
-  }, []);
 
   useEffect(() => {
     let intervalId: number | undefined;
