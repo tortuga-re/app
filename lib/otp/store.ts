@@ -55,6 +55,13 @@ export const createOtpStore = <T>(config: {
 
   type StoreType = Record<string, BaseOtpRecord<T>>;
 
+  let localStoreQueue: Promise<unknown> = Promise.resolve();
+  const withLocalStoreLock = <R>(fn: () => Promise<R>): Promise<R> => {
+    const next = localStoreQueue.then(fn, fn);
+    localStoreQueue = next.catch(() => undefined);
+    return next;
+  };
+
   const readLocalStore = async (): Promise<StoreType> => {
     const filePath = resolveLocalStoreFile();
     await mkdir(path.dirname(filePath), { recursive: true });
@@ -117,10 +124,12 @@ export const createOtpStore = <T>(config: {
         return null;
       }
     }
-    const store = pruneLocalStore(await readLocalStore());
-    const record = store[requestId] ?? null;
-    await writeLocalStore(store);
-    return record;
+    return withLocalStoreLock(async () => {
+      const store = pruneLocalStore(await readLocalStore());
+      const record = store[requestId] ?? null;
+      await writeLocalStore(store);
+      return record;
+    });
   };
 
   const saveRecord = async (record: BaseOtpRecord<T>) => {
@@ -130,9 +139,11 @@ export const createOtpStore = <T>(config: {
       await redisCommand<string>(["SET", getRecordKey(record.requestId), JSON.stringify(record), "EX", ttlSeconds]);
       return;
     }
-    const store = pruneLocalStore(await readLocalStore());
-    store[record.requestId] = record;
-    await writeLocalStore(store);
+    await withLocalStoreLock(async () => {
+      const store = pruneLocalStore(await readLocalStore());
+      store[record.requestId] = record;
+      await writeLocalStore(store);
+    });
   };
 
   const deleteRecord = async (requestId: string) => {
@@ -141,12 +152,18 @@ export const createOtpStore = <T>(config: {
       await redisCommand<number>(["DEL", getRecordKey(requestId)]);
       return;
     }
-    const store = pruneLocalStore(await readLocalStore());
-    delete store[requestId];
-    await writeLocalStore(store);
+    await withLocalStoreLock(async () => {
+      const store = pruneLocalStore(await readLocalStore());
+      delete store[requestId];
+      await writeLocalStore(store);
+    });
   };
 
-  const verify = async (requestId: string, code: string): Promise<BaseOtpRecord<T>> => {
+  const verify = async (
+    requestId: string,
+    code: string,
+    options?: { consume?: boolean },
+  ): Promise<BaseOtpRecord<T>> => {
     const record = await getRecord(requestId);
     if (!record) throw new OtpError("Richiesta verifica non trovata o scaduta.", 404);
     if (record.expiresAt <= Date.now()) {
@@ -168,7 +185,9 @@ export const createOtpStore = <T>(config: {
       await saveRecord(record);
       throw new OtpError("Codice non corretto.", 400);
     }
-    await deleteRecord(requestId);
+    if (options?.consume !== false) {
+      await deleteRecord(requestId);
+    }
     return record;
   };
 

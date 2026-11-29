@@ -374,7 +374,7 @@ export function CiurmaScreen() {
 
     setLoginFieldErrors({});
     setError("");
-    setLoginMode("confirm");
+    void requestLoginOtp();
   };
 
   const requestLoginOtp = async () => {

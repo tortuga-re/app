@@ -35,7 +35,7 @@ export async function POST(request: Request) {
   try {
     const record = await measureServerOperation(
       "login_otp_verify",
-      async () => loginOtpStore.verify(requestId, code),
+      async () => loginOtpStore.verify(requestId, code, { consume: false }),
       { requestId },
     );
     const email = record.payload.email;
@@ -68,6 +68,8 @@ export async function POST(request: Request) {
     if (!sessionIdentity) {
        return NextResponse.json({ error: "Errore durante la creazione della sessione." }, { status: 500 });
     }
+
+    await loginOtpStore.deleteRecord(requestId);
 
     const response = NextResponse.json({
       ...profileData,
