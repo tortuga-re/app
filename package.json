@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "postbuild": "node scripts/ensure-media-links.mjs",
-    "start": "NODE_ENV=production node server.js",
+    "start": "NODE_ENV=production UV_THREADPOOL_SIZE=4 NODE_OPTIONS=--max-old-space-size=512 node server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:achievements": "node --experimental-strip-types --test lib/achievements/rules.test.ts"

@@ -27,12 +27,16 @@ const MIME_TYPES = {
   '.json': 'application/json',
 };
 
-function serveStaticFile(filePath, res, maxAgeSeconds = 31536000) {
+function serveStaticFile(filePath, res, maxAgeSeconds, onNotFound) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
+      if (onNotFound) {
+        onNotFound();
+        return;
+      }
       res.statusCode = 404;
       res.end('Not Found');
       return;
@@ -44,7 +48,14 @@ function serveStaticFile(filePath, res, maxAgeSeconds = 31536000) {
       'Cache-Control': `public, max-age=${maxAgeSeconds}, immutable`,
     });
 
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
+    });
+    stream.pipe(res);
   });
 }
 
@@ -72,12 +83,18 @@ app.prepare().then(() => {
       const parsedUrl = parse(req.url, true)
       const pathname = parsedUrl.pathname || ''
 
-      // Servizio diretto file statici _next/static per evitare di intasare l'Event Loop con chiamate parallele a Next
+      // Servizio diretto file statici _next/static senza fs.existsSync bloccante
       if (pathname.startsWith('/_next/static/')) {
-        const relPath = pathname.slice('/_next/static/'.length)
-        const filePath = path.join(nextStaticDir, relPath)
-        if (filePath.startsWith(nextStaticDir) && fs.existsSync(filePath)) {
-          return serveStaticFile(filePath, res, 31536000)
+        const relPath = decodeURIComponent(pathname.slice('/_next/static/'.length))
+        const filePath = path.resolve(nextStaticDir, relPath)
+        if (filePath.startsWith(nextStaticDir + path.sep)) {
+          return serveStaticFile(filePath, res, 31536000, () => {
+            handle(req, res, parsedUrl).catch((err) => {
+              console.error('Request Error:', err)
+              if (!res.headersSent) res.statusCode = 500
+              res.end('Internal Server Error')
+            })
+          })
         }
       }
 

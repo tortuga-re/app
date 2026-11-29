@@ -1,10 +1,16 @@
 import "server-only";
 
 import type { LiveTvCustomerSubmission } from "@/lib/live-tv/types";
-import { getAppStateJson, setAppStateJson } from "@/lib/server/app-state";
+import { getAppStateJson, updateAppStateJson } from "@/lib/server/app-state";
 import { deleteLiveTvMediaFile } from "@/lib/live-tv/media-storage";
 
 const LIVE_TV_CUSTOMER_SUBMISSIONS_KEY = "live_tv_customer_submissions";
+
+let customerPhotosCacheVersion = 0;
+export const getCustomerPhotosCacheVersion = () => customerPhotosCacheVersion;
+export const bumpCustomerPhotosCacheVersion = () => {
+  customerPhotosCacheVersion += 1;
+};
 
 const sortSubmissions = (submissions: LiveTvCustomerSubmission[]) =>
   [...submissions].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -25,21 +31,72 @@ export const getLiveTvCustomerSubmissionById = async (submissionId: string) => {
 export const saveLiveTvCustomerSubmission = async (
   submission: LiveTvCustomerSubmission,
 ) => {
-  const current = await listLiveTvCustomerSubmissions();
-  const next = sortSubmissions([
-    submission,
-    ...current.filter((existing) => existing.id !== submission.id),
-  ]);
-
-  await setAppStateJson(LIVE_TV_CUSTOMER_SUBMISSIONS_KEY, next);
+  const next = await updateAppStateJson<LiveTvCustomerSubmission[]>(
+    LIVE_TV_CUSTOMER_SUBMISSIONS_KEY,
+    [],
+    (current) =>
+      sortSubmissions([
+        submission,
+        ...current.filter((existing) => existing.id !== submission.id),
+      ]),
+  );
+  bumpCustomerPhotosCacheVersion();
   return next;
 };
 
+export const likeLiveTvCustomerSubmission = async (
+  photoId: string,
+  deviceId: string,
+): Promise<LiveTvCustomerSubmission | null> => {
+  let updatedPhoto: LiveTvCustomerSubmission | null = null;
+
+  await updateAppStateJson<LiveTvCustomerSubmission[]>(
+    LIVE_TV_CUSTOMER_SUBMISSIONS_KEY,
+    [],
+    (current) => {
+      const target = current.find((item) => item.id === photoId);
+      if (!target) {
+        updatedPhoto = null;
+        return current;
+      }
+
+      const currentLikedDevices = target.likedByDevices ?? [];
+      const updatedDevices = currentLikedDevices.includes(deviceId)
+        ? currentLikedDevices
+        : [...currentLikedDevices, deviceId];
+
+      updatedPhoto = {
+        ...target,
+        likedByDevices: updatedDevices,
+        likesCount: updatedDevices.length,
+      };
+
+      return sortSubmissions([
+        updatedPhoto,
+        ...current.filter((existing) => existing.id !== photoId),
+      ]);
+    },
+  );
+
+  if (updatedPhoto) {
+    bumpCustomerPhotosCacheVersion();
+  }
+
+  return updatedPhoto;
+};
+
 export const deleteLiveTvCustomerSubmission = async (submissionId: string) => {
-  const current = await listLiveTvCustomerSubmissions();
-  const target = current.find((s) => s.id === submissionId);
-  const next = current.filter((s) => s.id !== submissionId);
-  await setAppStateJson(LIVE_TV_CUSTOMER_SUBMISSIONS_KEY, next);
+  let target: LiveTvCustomerSubmission | undefined;
+
+  const next = await updateAppStateJson<LiveTvCustomerSubmission[]>(
+    LIVE_TV_CUSTOMER_SUBMISSIONS_KEY,
+    [],
+    (current) => {
+      target = current.find((s) => s.id === submissionId);
+      return current.filter((s) => s.id !== submissionId);
+    },
+  );
+  bumpCustomerPhotosCacheVersion();
 
   if (target && target.fileName) {
     try {
@@ -55,4 +112,3 @@ export const deleteLiveTvCustomerSubmission = async (submissionId: string) => {
 
   return next;
 };
-

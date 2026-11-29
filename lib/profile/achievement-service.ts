@@ -3,6 +3,7 @@ import "server-only";
 import { buildAchievementViews, evaluateSpecialAchievements, hasReturnAfterDays, hasVisitsInSameMonth, specialAchievementIds } from "@/lib/achievements/rules";
 import type { AchievementDefinition, AchievementView } from "@/lib/achievements/types";
 import { tortugaInfoConfig } from "@/lib/config";
+import { invalidateProfileCache } from "@/lib/cooperto/service";
 import type { ProfileResponse } from "@/lib/cooperto/types";
 import { getSupabaseAdmin } from "@/lib/supabase/client";
 import { getRomeWeekday } from "@/lib/utils";
@@ -53,6 +54,7 @@ const persistUnlocks = async (email: string, achievementIds: string[]) => {
     { onConflict: "email" },
   );
   if (legacyError) throw legacyError;
+  invalidateProfileCache(normalizedEmail);
 };
 
 export async function unlockAchievement(email: string, achievementId: string): Promise<void> {

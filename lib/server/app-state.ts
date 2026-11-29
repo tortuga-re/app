@@ -1,6 +1,6 @@
 import "server-only";
 
-import fs from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getSupabaseAdmin } from "@/lib/supabase/client";
 
@@ -13,25 +13,30 @@ export type AppStateRecord = {
 const APP_STATE_TABLE = "app_state";
 const LOCAL_STORAGE_FILE = path.join(process.cwd(), "lib", "server", "local-app-state.json");
 
-function readLocalAppStateFile(): Record<string, string> {
+let localFileQueue: Promise<unknown> = Promise.resolve();
+const withLocalFileLock = <R>(fn: () => Promise<R>): Promise<R> => {
+  const next = localFileQueue.then(fn, fn);
+  localFileQueue = next.catch(() => undefined);
+  return next;
+};
+
+async function readLocalAppStateFile(): Promise<Record<string, string>> {
   try {
-    if (fs.existsSync(LOCAL_STORAGE_FILE)) {
-      const content = fs.readFileSync(LOCAL_STORAGE_FILE, "utf-8");
-      return JSON.parse(content);
-    }
+    const content = await readFile(LOCAL_STORAGE_FILE, "utf-8");
+    const parsed = JSON.parse(content);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
   } catch (err) {
-    console.warn("[AppState] Errore lettura file locale:", err);
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      console.warn("[AppState] Errore lettura file locale:", err);
+    }
+    return {};
   }
-  return {};
 }
 
-function writeLocalAppStateFile(data: Record<string, string>) {
+async function writeLocalAppStateFile(data: Record<string, string>) {
   try {
-    const dir = path.dirname(LOCAL_STORAGE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(LOCAL_STORAGE_FILE, JSON.stringify(data, null, 2), "utf-8");
+    await mkdir(path.dirname(LOCAL_STORAGE_FILE), { recursive: true });
+    await writeFile(LOCAL_STORAGE_FILE, JSON.stringify(data, null, 2), "utf-8");
   } catch (err) {
     console.warn("[AppState] Errore scrittura file locale:", err);
   }
@@ -43,8 +48,20 @@ const toRecord = (row: Record<string, unknown>): AppStateRecord => ({
   updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
 });
 
-const memoryCache = new Map<string, { value: string; timestamp: number }>();
-const CACHE_TTL_MS = 2500; // 2.5s cache in-memory per assorbire picchi concorrenti
+const memoryCache = new Map<string, { value: string | null; timestamp: number }>();
+const inFlightReads = new Map<string, Promise<string | null>>();
+const keyUpdateQueues = new Map<string, Promise<unknown>>();
+
+const CACHE_TTL_MS = 2500; // 2.5s cache in-memory (inclusi valori null) per assorbire picchi concorrenti
+const MAX_CACHE_ENTRIES = 250;
+
+const setCacheEntry = (key: string, value: string | null) => {
+  if (!memoryCache.has(key) && memoryCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey) memoryCache.delete(oldestKey);
+  }
+  memoryCache.set(key, { value, timestamp: Date.now() });
+};
 
 export const getAppStateValue = async (key: string): Promise<string | null> => {
   const cached = memoryCache.get(key);
@@ -52,34 +69,54 @@ export const getAppStateValue = async (key: string): Promise<string | null> => {
     return cached.value;
   }
 
-  try {
-    const admin = getSupabaseAdmin();
-    const { data, error } = await admin
-      .from(APP_STATE_TABLE)
-      .select("key, value, updated_at")
-      .eq("key", key)
-      .maybeSingle();
+  const inflight = inFlightReads.get(key);
+  if (inflight) {
+    return inflight;
+  }
 
-    if (!error && data?.value) {
-      const val = String(data.value);
-      memoryCache.set(key, { value: val, timestamp: Date.now() });
-      return val;
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const admin = getSupabaseAdmin();
+      const { data, error } = await admin
+        .from(APP_STATE_TABLE)
+        .select("key, value, updated_at")
+        .eq("key", key)
+        .maybeSingle();
+
+      if (!error) {
+        if (data?.value !== undefined && data?.value !== null) {
+          const val = String(data.value);
+          setCacheEntry(key, val);
+          return val;
+        }
+        // Chiave assente su Supabase (ma DB raggiungibile): controlliamo eventuale fallback locale una volta e cachiamo anche null
+        const localData = await readLocalAppStateFile();
+        const localVal = localData[key] ?? null;
+        setCacheEntry(key, localVal);
+        return localVal;
+      }
+    } catch {
+      // Fallback su file locale quando Supabase non è configurato o non raggiungibile
     }
-  } catch {
-    // Fallback su file locale
-  }
 
-  const localData = readLocalAppStateFile();
-  const localVal = localData[key] ?? null;
-  if (localVal !== null) {
-    memoryCache.set(key, { value: localVal, timestamp: Date.now() });
+    const localData = await readLocalAppStateFile();
+    const localVal = localData[key] ?? null;
+    setCacheEntry(key, localVal);
+    return localVal;
+  })();
+
+  inFlightReads.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightReads.delete(key);
   }
-  return localVal;
 };
 
 export const setAppStateValue = async (key: string, value: string) => {
-  memoryCache.set(key, { value, timestamp: Date.now() });
+  setCacheEntry(key, value);
   const updatedAt = new Date().toISOString();
+  let savedToSupabase = false;
 
   try {
     const admin = getSupabaseAdmin();
@@ -92,17 +129,23 @@ export const setAppStateValue = async (key: string, value: string) => {
       { onConflict: "key" },
     );
 
-    if (error) {
+    if (!error) {
+      savedToSupabase = true;
+    } else {
       console.warn(`[AppState] Supabase state write warning per '${key}':`, error.message);
     }
   } catch (err) {
     console.warn(`[AppState] Supabase client error per '${key}':`, err);
   }
 
-  // Aggiorna sempre il file di fallback locale per garantire il funzionamento su localhost
-  const localData = readLocalAppStateFile();
-  localData[key] = value;
-  writeLocalAppStateFile(localData);
+  // Scrive su disco locale solo se Supabase non è attivo/raggiungibile, evitando I/O inutile in produzione
+  if (!savedToSupabase) {
+    await withLocalFileLock(async () => {
+      const localData = await readLocalAppStateFile();
+      localData[key] = value;
+      await writeLocalAppStateFile(localData);
+    });
+  }
 };
 
 export const getAppStateJson = async <T>(
@@ -125,6 +168,38 @@ export const getAppStateJson = async <T>(
 export const setAppStateJson = async <T>(key: string, value: T) =>
   setAppStateValue(key, JSON.stringify(value));
 
+export const updateAppStateJson = async <T>(
+  key: string,
+  fallback: T,
+  updater: (current: T) => T | Promise<T>,
+): Promise<T> => {
+  const previous = keyUpdateQueues.get(key) ?? Promise.resolve();
+  const operation = previous.then(
+    async () => {
+      memoryCache.delete(key);
+      const current = await getAppStateJson<T>(key, fallback);
+      const next = await updater(current);
+      await setAppStateJson(key, next);
+      return next;
+    },
+    async () => {
+      memoryCache.delete(key);
+      const current = await getAppStateJson<T>(key, fallback);
+      const next = await updater(current);
+      await setAppStateJson(key, next);
+      return next;
+    },
+  );
+
+  const tracked = operation.catch(() => undefined).finally(() => {
+    if (keyUpdateQueues.get(key) === tracked) {
+      keyUpdateQueues.delete(key);
+    }
+  });
+  keyUpdateQueues.set(key, tracked);
+  return operation;
+};
+
 export const listAppStateByPrefix = async (
   prefix: string,
 ): Promise<AppStateRecord[]> => {
@@ -136,14 +211,16 @@ export const listAppStateByPrefix = async (
       .ilike("key", `${prefix}%`)
       .order("updated_at", { ascending: false });
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      return data.map((row) => toRecord(row as Record<string, unknown>));
+    if (!error && Array.isArray(data)) {
+      if (data.length > 0) {
+        return data.map((row) => toRecord(row as Record<string, unknown>));
+      }
     }
   } catch {
     // Fallback locale
   }
 
-  const localData = readLocalAppStateFile();
+  const localData = await readLocalAppStateFile();
   const matched: AppStateRecord[] = [];
   for (const [key, value] of Object.entries(localData)) {
     if (key.startsWith(prefix)) {

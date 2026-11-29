@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Music, Check, User, Mail, Sparkles, AlertCircle, Search, Calendar, Disc, X, Heart } from "lucide-react";
 import { useCustomerIdentity } from "@/lib/customer-identity";
 import { useDemoScenario } from "@/components/demo-scenario-provider";
-import { getSupabase } from "@/lib/supabase/client";
+import { subscribeSerataLiveClient } from "@/lib/serata-live/use-serata-live-client";
 import type { SongVotingState } from "@/lib/serata-live/types";
 
 export function SongVotingCard() {
@@ -61,63 +61,17 @@ export function SongVotingCard() {
   useEffect(() => {
     void fetchState(false);
 
-    // 1. Supabase Realtime WebSockets Push (0 HTTP polling requests)
-    let channel: ReturnType<ReturnType<typeof getSupabase>["channel"]> | null = null;
-    try {
-      const supabase = getSupabase();
-      channel = supabase
-        .channel("serata_live_votes_client")
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "app_state",
-            filter: "key=eq.serata_live_state",
-          },
-          (payload) => {
-            if (payload.new && (payload.new as { value?: string }).value) {
-              try {
-                const parsed = JSON.parse((payload.new as { value: string }).value);
-                if (parsed.songVoting) {
-                  setSongVoting((prev) => {
-                    if (prev && JSON.stringify(prev) === JSON.stringify(parsed.songVoting)) return prev;
-                    return parsed.songVoting;
-                  });
-                }
-              } catch {
-                void fetchState(true);
-              }
-            } else {
-              void fetchState(true);
-            }
-          }
-        )
-        .subscribe();
-    } catch (err) {
-      console.warn("Supabase realtime fallback to interval:", err);
-    }
-
-    // 2. Safety fallback interval (15s) for offline / local-only environments
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+    return subscribeSerataLiveClient({
+      onSongVoting: (nextSongVoting) => {
+        setSongVoting((prev) => {
+          if (prev && JSON.stringify(prev) === JSON.stringify(nextSongVoting)) return prev;
+          return nextSongVoting;
+        });
+      },
+      onFallbackSync: () => {
         void fetchState(true);
-      }
-    }, 15000);
-
-    // 3. Instant sync when user re-opens tab
-    const handleFocus = () => void fetchState(true);
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", handleFocus);
-    }
-
-    return () => {
-      if (channel) void channel.unsubscribe();
-      clearInterval(interval);
-      if (typeof window !== "undefined") {
-        window.removeEventListener("focus", handleFocus);
-      }
-    };
+      },
+    });
   }, []);
 
   const handleVoteClick = async (songId: string) => {

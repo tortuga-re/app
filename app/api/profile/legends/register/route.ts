@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
 import { NextResponse } from "next/server";
-import { getProfileData } from "@/lib/cooperto/service";
+import { getProfileData, invalidateProfileCache } from "@/lib/cooperto/service";
 import { getSupabaseAdmin } from "@/lib/supabase/client";
 import { normalizeProfileEmail, isValidProfileEmail, isValidStrictNickname } from "@/lib/profile/validation";
 
@@ -160,6 +160,8 @@ export async function POST(request: Request) {
     if (insertResult.error) {
       throw insertResult.error;
     }
+
+    invalidateProfileCache(normalizedEmail);
 
     return NextResponse.json({ success: true, legend: insertResult.data });
   } catch (error) {

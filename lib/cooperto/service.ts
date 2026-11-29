@@ -734,8 +734,9 @@ interface CacheEntry<T> {
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+const MAX_MEMORY_CACHE_ENTRIES = 500;
 
-const getCached = <T>(key: string): T | undefined => {
+export const getCached = <T>(key: string): T | undefined => {
   const entry = memoryCache.get(key);
   if (!entry) return undefined;
   if (Date.now() > entry.expiresAt) {
@@ -745,7 +746,17 @@ const getCached = <T>(key: string): T | undefined => {
   return entry.value as T;
 };
 
-const setCached = <T>(key: string, value: T, ttlMs: number): void => {
+export const setCached = <T>(key: string, value: T, ttlMs: number): void => {
+  if (!memoryCache.has(key) && memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [k, v] of memoryCache.entries()) {
+      if (now > v.expiresAt) memoryCache.delete(k);
+    }
+    if (memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey) memoryCache.delete(oldestKey);
+    }
+  }
   memoryCache.set(key, { value, expiresAt: Date.now() + ttlMs });
 };
 

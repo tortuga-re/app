@@ -23,32 +23,43 @@ export function LiveGreetingModal({ open, onClose, defaultNickname = "" }: LiveG
   const [success, setSuccess] = useState(false);
   const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
 
-  // Controllo cooldown da localStorage ogni secondo mentre il modal è aperto
+  const isCooldownActive = cooldownRemainingSec > 0;
+
+  // Controllo cooldown iniziale all'apertura del modal
   useEffect(() => {
     if (!open) return;
+    try {
+      const lastSent = Number(window.localStorage.getItem(STORAGE_KEY_LAST_GREETING)) || 0;
+      const elapsed = Date.now() - lastSent;
+      setCooldownRemainingSec(
+        elapsed < GREETING_COOLDOWN_MS ? Math.ceil((GREETING_COOLDOWN_MS - elapsed) / 1000) : 0,
+      );
+    } catch {
+      setCooldownRemainingSec(0);
+    }
+  }, [open]);
 
-    const checkCooldown = () => {
+  // Timer da 1s attivo solo quando il modal è aperto e c'è un cooldown effettivamente in corso
+  useEffect(() => {
+    if (!open || !isCooldownActive) return;
+
+    const interval = window.setInterval(() => {
       try {
         const lastSent = Number(window.localStorage.getItem(STORAGE_KEY_LAST_GREETING)) || 0;
         const elapsed = Date.now() - lastSent;
-        if (elapsed < GREETING_COOLDOWN_MS) {
-          setCooldownRemainingSec(Math.ceil((GREETING_COOLDOWN_MS - elapsed) / 1000));
-        } else {
-          setCooldownRemainingSec(0);
-        }
+        setCooldownRemainingSec(
+          elapsed < GREETING_COOLDOWN_MS ? Math.ceil((GREETING_COOLDOWN_MS - elapsed) / 1000) : 0,
+        );
       } catch {
         setCooldownRemainingSec(0);
       }
-    };
+    }, 1000);
 
-    checkCooldown();
-    const interval = window.setInterval(checkCooldown, 1000);
     return () => window.clearInterval(interval);
-  }, [open]);
+  }, [open, isCooldownActive]);
 
   if (!open) return null;
 
-  const isCooldownActive = cooldownRemainingSec > 0;
   const cooldownMin = Math.floor(cooldownRemainingSec / 60);
   const cooldownSec = cooldownRemainingSec % 60;
   const cooldownFormatted = `${cooldownMin}:${cooldownSec.toString().padStart(2, "0")}`;

@@ -5,7 +5,7 @@ import { Vote, ChevronRight, Check, X, ShieldAlert, Sparkles, User, Mail, AlertC
 import { useCustomerIdentity } from "@/lib/customer-identity";
 import { useCurrentCustomerStatus } from "@/components/customer-status-context";
 import { useDemoScenario } from "@/components/demo-scenario-provider";
-import { getSupabase } from "@/lib/supabase/client";
+import { subscribeSerataLiveClient } from "@/lib/serata-live/use-serata-live-client";
 import { tortugaRanks } from "@/lib/loyalty-ranks";
 import type { CiurmaSurveyState, CiurmaMinRank } from "@/lib/serata-live/types";
 
@@ -47,58 +47,14 @@ export function CiurmaSurveySection({ placement = "ciurma_home" }: { placement?:
   useEffect(() => {
     queueMicrotask(() => void fetchSurvey());
 
-    // Listen to live survey updates via Supabase Realtime WebSockets
-    let channel: ReturnType<ReturnType<typeof getSupabase>["channel"]> | null = null;
-    try {
-      const supabase = getSupabase();
-      channel = supabase
-        .channel(`serata_live_survey_${placement}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "app_state",
-            filter: "key=eq.serata_live_state",
-          },
-          (payload) => {
-            if (payload.new && (payload.new as { value?: string }).value) {
-              try {
-                const parsed = JSON.parse((payload.new as { value: string }).value);
-                if (parsed.survey) {
-                  setSurvey(parsed.survey);
-                }
-              } catch {
-                void fetchSurvey();
-              }
-            } else {
-              void fetchSurvey();
-            }
-          }
-        )
-        .subscribe();
-    } catch (err) {
-      console.warn("Realtime survey channel fallback:", err);
-    }
-
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+    return subscribeSerataLiveClient({
+      onSurvey: (nextSurvey) => {
+        setSurvey(nextSurvey);
+      },
+      onFallbackSync: () => {
         void fetchSurvey();
-      }
-    }, 120_000);
-
-    const handleFocus = () => void fetchSurvey();
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", handleFocus);
-    }
-
-    return () => {
-      if (channel) void channel.unsubscribe();
-      clearInterval(interval);
-      if (typeof window !== "undefined") {
-        window.removeEventListener("focus", handleFocus);
-      }
-    };
+      },
+    });
   }, [placement]);
 
   if (!survey || !survey.enabled) {

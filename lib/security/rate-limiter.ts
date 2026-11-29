@@ -3,20 +3,26 @@ import { NextRequest } from "next/server";
 type RateLimitRecord = {
   failedAttempts: number;
   blockedUntil: number;
+  updatedAt: number;
 };
 
 const attemptsMap = new Map<string, RateLimitRecord>();
+const STALE_ATTEMPT_TTL_MS = 30 * 60 * 1000;
+const MAX_RATE_LIMIT_ENTRIES = 2_000;
 
-// Pulizia automatica in background delle voci scadute
+// Pulizia automatica in background delle voci scadute o inattive
 if (typeof window === "undefined") {
-  setInterval(() => {
+  const timer = setInterval(() => {
     const now = Date.now();
     for (const [key, record] of attemptsMap.entries()) {
-      if (record.blockedUntil > 0 && record.blockedUntil <= now) {
+      const unblockExpired = record.blockedUntil > 0 && record.blockedUntil <= now;
+      const idleExpired = record.blockedUntil === 0 && now - record.updatedAt >= STALE_ATTEMPT_TTL_MS;
+      if (unblockExpired || idleExpired) {
         attemptsMap.delete(key);
       }
     }
   }, 5 * 60 * 1000);
+  timer.unref?.();
 }
 
 export const getClientIp = (request: Request | NextRequest): string => {
@@ -73,7 +79,7 @@ export const recordFailedAttempt = (
 ) => {
   const key = `${actionKey}:${ip}`;
   const now = Date.now();
-  const record = attemptsMap.get(key) || { failedAttempts: 0, blockedUntil: 0 };
+  const record = attemptsMap.get(key) || { failedAttempts: 0, blockedUntil: 0, updatedAt: now };
 
   if (record.blockedUntil > 0 && record.blockedUntil <= now) {
     record.failedAttempts = 0;
@@ -81,9 +87,15 @@ export const recordFailedAttempt = (
   }
 
   record.failedAttempts += 1;
+  record.updatedAt = now;
 
   if (record.failedAttempts >= maxAttempts) {
     record.blockedUntil = now + lockoutMs;
+  }
+
+  if (!attemptsMap.has(key) && attemptsMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+    const oldestKey = attemptsMap.keys().next().value;
+    if (oldestKey) attemptsMap.delete(oldestKey);
   }
 
   attemptsMap.set(key, record);

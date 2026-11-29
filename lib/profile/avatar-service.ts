@@ -1,3 +1,4 @@
+import { invalidateProfileCache } from "@/lib/cooperto/service";
 import { getSupabaseAdmin } from "@/lib/supabase/client";
 
 /**
@@ -11,7 +12,7 @@ export async function getCustomerAvatar(email: string): Promise<string | null> {
     .from("customer_avatars")
     .select("avatar_url")
     .eq("email", normalizedEmail)
-    .single();
+    .maybeSingle();
 
   if (error || !data) {
     return null;
@@ -42,4 +43,6 @@ export async function saveCustomerAvatar(email: string, avatarUrl: string): Prom
     console.error("Error saving customer avatar to Supabase:", error);
     throw new Error("Errore durante il salvataggio della persistenza avatar.");
   }
+
+  invalidateProfileCache(normalizedEmail);
 }

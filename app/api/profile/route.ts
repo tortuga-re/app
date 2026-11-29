@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
-import { getProfileData, updateProfileContact } from "@/lib/cooperto/service";
-import type { ProfileUpdateInput } from "@/lib/cooperto/types";
+import { getCached, getProfileData, setCached, updateProfileContact } from "@/lib/cooperto/service";
+import type { AchievementView } from "@/lib/achievements/types";
+import type { ProfileResponse, ProfileUpdateInput } from "@/lib/cooperto/types";
 import {
   isValidProfileEmail,
   normalizeProfileEmail,
@@ -54,47 +55,72 @@ export async function GET(request: Request) {
   }
 
   try {
-    const data = await getProfileData(mode, normalizedQuery);
-    
-    // Se la ricerca è per email, cerchiamo anche l'avatar e le missioni sbloccate su Supabase
+    const baseData = await getProfileData(mode, normalizedQuery);
+    const data: ProfileResponse = { ...baseData };
+
+    // Se la ricerca è per email, cerchiamo anche l'avatar e le missioni sbloccate su Supabase (cachati 45s)
     if (mode === "email") {
-      const { getCustomerAvatar } = await import("@/lib/profile/avatar-service");
-      const { evaluateCustomerAchievements } = await import("@/lib/profile/achievement-service");
-      const { getSupabaseAdmin } = await import("@/lib/supabase/client");
-      
-      const emptyAchievements = { achievementIds: [] as string[], achievementViews: [] };
-      const [avatarUrl, achievementState, legendResult] = await Promise.all([
-        settleWithin(getCustomerAvatar(normalizedQuery).catch(() => null), null),
-        settleWithin(
-          evaluateCustomerAchievements(normalizedQuery, data).catch(() => emptyAchievements),
-          emptyAchievements,
-        ),
-        settleWithin(
-          getSupabaseAdmin()
-            .from("legends_hall_of_fame")
-            .select("nickname, legend_number")
-            .eq("email", normalizedQuery)
-            .maybeSingle(),
-          {
-            data: null,
-            error: null,
-            success: true,
-            count: null,
-            status: 200,
-            statusText: "OK",
-          },
-        ),
-      ]);
+      type ProfileExtras = {
+        avatarUrl?: string;
+        unlockedAchievementIds: string[];
+        achievementViews: AchievementView[];
+        legendNickname?: string;
+        legendNumber?: number;
+      };
 
-      if (avatarUrl) {
-        data.avatarUrl = avatarUrl;
+      const extrasCacheKey = `profileExtras:${normalizedQuery}`;
+      let extras = getCached<ProfileExtras>(extrasCacheKey);
+
+      if (!extras) {
+        const { getCustomerAvatar } = await import("@/lib/profile/avatar-service");
+        const { evaluateCustomerAchievements } = await import("@/lib/profile/achievement-service");
+        const { getSupabaseAdmin } = await import("@/lib/supabase/client");
+
+        const emptyAchievements = { achievementIds: [] as string[], achievementViews: [] as AchievementView[] };
+        const [avatarUrl, achievementState, legendResult] = await Promise.all([
+          settleWithin(getCustomerAvatar(normalizedQuery).catch(() => null), null),
+          settleWithin(
+            evaluateCustomerAchievements(normalizedQuery, data).catch(() => emptyAchievements),
+            emptyAchievements,
+          ),
+          settleWithin(
+            getSupabaseAdmin()
+              .from("legends_hall_of_fame")
+              .select("nickname, legend_number")
+              .eq("email", normalizedQuery)
+              .maybeSingle(),
+            {
+              data: null,
+              error: null,
+              success: true,
+              count: null,
+              status: 200,
+              statusText: "OK",
+            },
+          ),
+        ]);
+
+        extras = {
+          avatarUrl: avatarUrl ?? undefined,
+          unlockedAchievementIds: achievementState.achievementIds,
+          achievementViews: achievementState.achievementViews,
+          legendNickname: legendResult?.data?.nickname ?? undefined,
+          legendNumber: legendResult?.data?.legend_number ?? undefined,
+        };
+        setCached(extrasCacheKey, extras, 45_000);
       }
-      data.unlockedAchievementIds = achievementState.achievementIds;
-      data.achievementViews = achievementState.achievementViews;
 
-      if (legendResult?.data) {
-        data.legendNickname = legendResult.data.nickname;
-        data.legendNumber = legendResult.data.legend_number;
+      if (extras.avatarUrl) {
+        data.avatarUrl = extras.avatarUrl;
+      }
+      data.unlockedAchievementIds = extras.unlockedAchievementIds;
+      data.achievementViews = extras.achievementViews;
+
+      if (extras.legendNickname !== undefined) {
+        data.legendNickname = extras.legendNickname;
+      }
+      if (extras.legendNumber !== undefined) {
+        data.legendNumber = extras.legendNumber;
       }
     }
 

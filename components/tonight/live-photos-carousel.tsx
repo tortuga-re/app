@@ -54,10 +54,22 @@ export function LivePhotosCarousel() {
   useEffect(() => {
     void fetchPhotos();
     const interval = setInterval(() => {
-      void fetchPhotos();
-    }, 15000); // refresh every 15s
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void fetchPhotos();
+      }
+    }, 15000); // refresh every 15s when visible
 
-    return () => clearInterval(interval);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchPhotos();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, []);
 
   // Keyboard navigation for lightbox modal
