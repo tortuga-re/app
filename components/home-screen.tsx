@@ -21,10 +21,6 @@ export function HomeScreen() {
     as: "image",
     fetchPriority: "high",
   });
-  ReactDOM.preload("/images/rewards-food-table-background-fast.webp", {
-    as: "image",
-    fetchPriority: "high",
-  });
 
   const [now] = useState(() => Date.now());
   const [liveFeaturesReady, setLiveFeaturesReady] = useState(false);

@@ -32,7 +32,7 @@ const readStoredNotices = (): ReadNoticesByOwner => {
   }
 };
 
-import { useLiveGame } from "@/lib/use-live-game";
+import { fetchSharedLiveGame, useLiveGame } from "@/lib/use-live-game";
 
 export function NotificationCenter() {
   const [open, setOpen] = useState(false);
@@ -49,7 +49,7 @@ export function NotificationCenter() {
     let intervalId: number | undefined;
 
     const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") void refreshLiveGame();
+      if (document.visibilityState === "visible") void fetchSharedLiveGame();
     };
 
     if (open) {
@@ -67,7 +67,7 @@ export function NotificationCenter() {
       if (intervalId) window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [open, refreshLiveGame]);
+  }, [open]);
 
   const notices = useMemo<Notice[]>(() => {
     const result: Notice[] = [];

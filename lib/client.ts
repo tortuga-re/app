@@ -1,7 +1,19 @@
 const cache = new Map<string, { data: unknown; timestamp: number }>();
 const CACHE_TTL = 30000; // 30 seconds
+const pendingDefaultGets = new Map<string, Promise<unknown>>();
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  if (init) return fetchJson<T>(url, init);
+
+  const pending = pendingDefaultGets.get(url);
+  if (pending) return pending as Promise<T>;
+
+  const request = fetchJson<T>(url).finally(() => pendingDefaultGets.delete(url));
+  pendingDefaultGets.set(url, request);
+  return request;
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const isGet = (!init?.method || init.method.toUpperCase() === "GET");
   const skipCache = init?.cache === "no-store" || init?.cache === "no-cache";
   
@@ -30,6 +42,11 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
   }
 
   if (isGet && body && !skipCache) {
+    cache.delete(url);
+    if (cache.size >= 100) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
     cache.set(url, { data: body, timestamp: Date.now() });
   }
 

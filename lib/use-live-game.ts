@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import type { LiveGameState } from "@/lib/live-game";
 
 let sharedGameState: LiveGameState | null = null;
-let lastFetchTime = 0;
+let lastFetchTime: number | null = null;
 let inflightPromise: Promise<LiveGameState | null> | null = null;
 const CLIENT_CACHE_TTL_MS = 15_000;
 const listeners = new Set<(game: LiveGameState | null) => void>();
@@ -18,7 +18,9 @@ const notifyListeners = (game: LiveGameState | null) => {
 
 export const fetchSharedLiveGame = async (force = false): Promise<LiveGameState | null> => {
   const now = Date.now();
-  if (!force && sharedGameState !== null && now - lastFetchTime < CLIENT_CACHE_TTL_MS) {
+  const expiresAt = sharedGameState?.expires_at;
+  const gameExpired = Boolean(expiresAt && Date.parse(expiresAt) <= now);
+  if (!force && !gameExpired && lastFetchTime !== null && now - lastFetchTime < CLIENT_CACHE_TTL_MS) {
     return sharedGameState;
   }
 
@@ -28,7 +30,7 @@ export const fetchSharedLiveGame = async (force = false): Promise<LiveGameState 
 
   inflightPromise = (async () => {
     try {
-      const res = await fetch("/api/live-game");
+      const res = await fetch("/api/live-game", { signal: AbortSignal.timeout(10_000) });
       if (res.ok) {
         const data = await res.json();
         const game = (data?.game ?? null) as LiveGameState | null;

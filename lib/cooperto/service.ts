@@ -31,7 +31,6 @@ import type {
   CoopertoGenerateCouponResponse,
   CoopertoCreateQueueRequest,
   CoopertoCreateReservationRequest,
-  CoopertoUpdateReservationStatusRequest,
   DataSource,
   CoopertoFidelityCard,
   CoopertoListResponse,
@@ -305,52 +304,6 @@ const markAvailabilityAsUnavailable = (
   })),
 });
 
-const getReservationFromWaitlistEntry = async (email: string) => {
-  const normalizedEmail = normalizeEmail(email);
-
-  if (!normalizedEmail) {
-    return null;
-  }
-
-  const reservations = await coopertoFetch<CoopertoListResponse<CoopertoReservation>>(
-    "/api/Prenotazioni/ElencoByEMailContatto",
-    {
-      query: {
-        emailContatto: normalizedEmail,
-        skip: 0,
-        pageSize: 100,
-      },
-    },
-  );
-
-  const now = Date.now();
-
-  return reservations.data
-    .filter((reservation) => {
-      const dateTime = reservation.DataPrenotazione ?? "";
-      const timestamp = Date.parse(dateTime);
-
-      return Boolean(
-        reservation.CodicePrenotazione &&
-          dateTime &&
-          !Number.isNaN(timestamp) &&
-          timestamp >= now,
-      );
-    })
-    .sort(
-      (left, right) =>
-        Date.parse(right.DataPrenotazione ?? "") - Date.parse(left.DataPrenotazione ?? ""),
-    )[0] ?? null;
-};
-
-const updateReservationStatus = async (
-  input: CoopertoUpdateReservationStatusRequest,
-) => {
-  return await coopertoFetch<boolean>("/api/Prenotazioni/AggiornaStato", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-};
 
 const buildBookingNote = (input: BookingCreateInput) => {
   const roomName = input.roomCode ? tortugaRooms[input.roomCode] : "";
@@ -383,22 +336,7 @@ const getUpcomingReservationStateLabel = (
     return null;
   }
 
-  if (/attesa/.test(stateLabel)) {
-    return "In lista d'attesa";
-  }
-
-  if (/accett|confermat|approvat/.test(stateLabel) || reservation.CodiceStato === 2) {
-    return "Accettata";
-  }
-
-  if (
-    /da confermare|richiest|nuov|in verifica|pending/.test(stateLabel) ||
-    reservation.CodiceStato === 1
-  ) {
-    return "Da confermare";
-  }
-
-  return reservation.LabelStato?.trim() || null;
+  return Number(reservation.CodiceStato) === 2 ? "Accettata" : null;
 };
 
 const normalizeUpcomingReservations = (
@@ -660,7 +598,7 @@ export const createWaitlist = async (
           input.date,
           resolveWaitlistReservationTime(input.requestedTime),
         ),
-        CodiceStato: 1,
+        CodiceStato: 8,
         Pax: input.pax,
         CodiceSala: input.roomCode,
         CodiceModulo: activeModuleCode,
@@ -675,29 +613,6 @@ export const createWaitlist = async (
       }),
     });
 
-    const reservationEmail = input.email?.trim();
-    if (reservationEmail) {
-      let foundReservation: CoopertoReservation | null = null;
-
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        await sleep(700);
-        foundReservation = await getReservationFromWaitlistEntry(reservationEmail);
-        if (foundReservation?.CodicePrenotazione) {
-          break;
-        }
-      }
-
-      if (foundReservation?.CodicePrenotazione) {
-        try {
-          await updateReservationStatus({
-            CodicePrenotazione: foundReservation.CodicePrenotazione,
-            CodiceStato: 8,
-          });
-        } catch (error) {
-          console.warn("[Cooperto createWaitlist] Impossibile promuovere la prenotazione a lista d'attesa:", error);
-        }
-      }
-    }
 
     return {
       source: "live",
@@ -872,20 +787,6 @@ export const getProfileData = async (
         expectedContactCode: contactCode,
       });
 
-      console.info("[Tortuga reservations] filtro applicato", {
-        emailUtente: expectedReservationEmail || null,
-        codiceContatto: contactCode || null,
-        prenotazioniRicevute: reservationData?.data?.length ?? 0,
-        prenotazioniMostrate: upcomingReservations.length,
-        filtro: expectedReservationEmail ? "email-strict" : "contact-code-strict",
-        prenotazioniRicevuteDebug:
-          reservationData?.data?.map((reservation) => ({
-            codicePrenotazione: reservation.CodicePrenotazione ?? null,
-            email: normalizeEmail(reservation.Email) || null,
-            codiceContatto: normalizeContactCode(reservation.CodiceContatto) || null,
-            dataPrenotazione: reservation.DataPrenotazione ?? null,
-          })) ?? [],
-      });
 
       const profileResult: ProfileResponse = {
         source: "live",

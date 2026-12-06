@@ -90,14 +90,17 @@ export function useCustomerStatus(
     let requestVersion = 0;
     const primedProfile = primedProfiles.get(normalizedEmail);
 
-    const loadStatus = async () => {
+    const loadStatus = async (refresh = false) => {
       const version = ++requestVersion;
       try {
         const params = new URLSearchParams({
           mode: "email",
           query: normalizedEmail,
         });
-        const response = await requestJson<ProfileResponse>(`/api/profile?${params.toString()}`);
+        const response = await requestJson<ProfileResponse>(
+          `/api/profile?${params.toString()}`,
+          refresh ? { cache: "no-store" } : undefined,
+        );
         if (cancelled || version !== requestVersion) {
           return;
         }
@@ -119,7 +122,7 @@ export function useCustomerStatus(
         setState(statusFromProfile(normalizedEmail, profile));
         return;
       }
-      void loadStatus();
+      void loadStatus(true);
     };
 
     if (primedProfile) {
