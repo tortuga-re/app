@@ -1,13 +1,10 @@
 "use client";
 
 import { createContext, useCallback, useContext, useState, type RefCallback } from "react";
-import { CalendarDays, ExternalLink, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCurrentCustomerStatus } from "@/components/customer-status-context";
 import { useDemoScenario } from "@/components/demo-scenario-provider";
 import { useOnPremiseAccess } from "@/lib/on-premise-access";
-import { BrandedIframe } from "@/components/branded-iframe";
-
-const BOOKING_URL = "https://prenotazioni.cooperto.it/in/510b3be7-ed1d-41";
 type BookingContextValue = {
   openBooking: () => void;
   showBookingButton: boolean;
@@ -24,7 +21,8 @@ const BookingContext = createContext<BookingContextValue>({
 export const useBookingOverlay = () => useContext(BookingContext);
  
 export function BookingOverlayProvider({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const openBooking = useCallback(() => router.push("/prenota"), [router]);
   const [now] = useState(() => Date.now());
   const customer = useCurrentCustomerStatus();
   const { scenario } = useDemoScenario();
@@ -44,11 +42,7 @@ export function BookingOverlayProvider({ children }: { children: React.ReactNode
 
   const bookingCtaRef = useCallback<RefCallback<HTMLElement>>(() => undefined, []);
  
-  return <BookingContext.Provider value={{ openBooking: () => setOpen(true), showBookingButton, hasUpcomingReservationSoon, bookingCtaRef }}>
+  return <BookingContext.Provider value={{ openBooking, showBookingButton, hasUpcomingReservationSoon, bookingCtaRef }}>
     {children}
-    {open ? <div className="booking-overlay" role="dialog" aria-modal="true" aria-label="Prenotazione Tortuga">
-      <header><div><CalendarDays size={19} /><span>Prenota al Tortuga</span></div><div className="flex gap-2"><a href={BOOKING_URL} target="_blank" rel="noreferrer" aria-label="Apri nel browser"><ExternalLink size={19} /></a><button onClick={() => setOpen(false)} aria-label="Chiudi prenotazione"><X size={22} /></button></div></header>
-      <BrandedIframe src={BOOKING_URL} title="Prenotazione Tortuga" allow="payment" />
-    </div> : null}
   </BookingContext.Provider>;
 }

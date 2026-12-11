@@ -9,7 +9,37 @@ import { requestJson } from "@/lib/client";
 import { tortugaInfoConfig } from "@/lib/config";
 import type { CoopertoVenueHour, VenueResponse } from "@/lib/cooperto/types";
 import { useHashScroll } from "@/lib/hash-scroll";
-import { formatDateTime } from "@/lib/utils";
+import { getRomeDateParts } from "@/lib/utils";
+
+const exceptionDay = new Intl.DateTimeFormat("it-IT", {
+  weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+});
+
+function exceptionDate(value?: string) {
+  if (!value) return null;
+  // Cooperto sends venue-local dates unless the value has an explicit offset.
+  const zoned = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const date = new Date(zoned ? value : `${value.replace(" ", "T")}${value.length === 10 ? "T00:00" : ""}Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  if (!zoned) return date.toISOString();
+  const { year, month, day, hour, minute } = getRomeDateParts(date);
+  return `${year}-${month}-${day}T${hour}:${minute}:00.000Z`;
+}
+
+function closureMessage(value?: string) {
+  const text = value?.trim();
+  if (!text) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "string") return parsed.trim() || undefined;
+    if (parsed && typeof parsed === "object" && "it" in parsed && typeof parsed.it === "string") {
+      return parsed.it.trim() || undefined;
+    }
+    return undefined;
+  } catch {
+    return text;
+  }
+}
 import { useOnPremiseAccess } from "@/lib/on-premise-access";
 import { useMenuOverlay } from "@/components/menu-overlay";
 import { useDemoScenario } from "@/components/demo-scenario-provider";
@@ -263,7 +293,13 @@ function VenuesScreenContent() {
     () => groupVenueHours(primaryVenue?.hours?.Orari),
     [primaryVenue?.hours?.Orari],
   );
-  const exceptions = primaryVenue?.hours?.Eccezioni ?? [];
+  const exceptions = (primaryVenue?.hours?.Eccezioni ?? [])
+    .map((exception) => ({
+      exception,
+      start: exceptionDate(exception.DataInizio),
+      end: exceptionDate(exception.DataFine),
+    }))
+    .sort((left, right) => (left.start ?? left.end ?? "~").localeCompare(right.start ?? right.end ?? "~"));
   useHashScroll(`${loading}:${Boolean(primaryVenue)}:${groupedOpeningHours.length}`);
 
   return (
@@ -363,32 +399,38 @@ function VenuesScreenContent() {
 
             {exceptions.length > 0 && (
               <div className="space-y-3 border-t border-[rgba(255,216,156,0.08)] pt-4">
-                <div className="grid gap-3">
-                  {exceptions.map((exception, index) => (
-                    <div
-                      key={`${exception.Tipologia}-${index}`}
-                      className="panel-muted rounded-[1.4rem] px-4 py-4"
-                    >
-                      <p className="text-base font-semibold text-white">
-                        {exception.Tipologia || "Eccezione"}
-                      </p>
-                      <p className="mt-1 text-sm text-[var(--text-muted)]">
-                        {exception.DataInizio
-                          ? formatDateTime(exception.DataInizio)
-                          : "Inizio non indicato"}
-                        {" - "}
-                        {exception.DataFine
-                          ? formatDateTime(exception.DataFine)
-                          : "Fine non indicata"}
-                      </p>
-                      {exception.MessaggioChiusura ? (
-                        <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
-                          {exception.MessaggioChiusura}
+                <h3 className="font-semibold text-[var(--text)]">Orari straordinari</h3>
+                <ul className="grid gap-2">
+                  {exceptions.map(({ exception, start, end }, index) => {
+                    const kind = exception.Tipologia?.trim().toLowerCase();
+                    const closed = kind === "chiusura";
+                    const label = closed ? "Chiusura" : kind === "apertura" ? "Apertura" : exception.Tipologia || "Variazione";
+                    const date = start ?? end;
+                    const spansDays = start && end && start.slice(0, 10) !== end.slice(0, 10);
+                    const allDay = closed && start?.slice(11, 16) === "00:00" && end?.slice(11, 16) === "00:00";
+                    const message = closureMessage(exception.MessaggioChiusura);
+                    return (
+                      <li key={`${kind}-${start}-${end}-${index}`} className="panel-muted rounded-2xl px-4 py-3">
+                        <p className="text-xs font-semibold text-[var(--text-muted)]">{label}</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--text)]">
+                          {date ? exceptionDay.format(new Date(date)) : "Data da definire"}
+                          {spansDays && allDay ? ` – ${exceptionDay.format(new Date(end))}` : ""}
                         </p>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
+                        {!allDay && (start || end) ? (
+                          <p className="mt-1 text-sm text-[var(--text-muted)]">
+                            {start ? start.slice(11, 16) : "Fino alle"}
+                            {start && end ? " – " : " "}
+                            {spansDays ? `${exceptionDay.format(new Date(end))}, ` : ""}
+                            {end ? end.slice(11, 16) : "(fine da definire)"}
+                          </p>
+                        ) : null}
+                        {message && !(closed && /^siamo chiusi[.!]?$/i.test(message)) ? (
+                          <p className="mt-1 text-sm text-[var(--text-muted)]">{message}</p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
           </div>

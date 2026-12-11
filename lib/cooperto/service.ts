@@ -464,6 +464,7 @@ export const getBookingAvailability = unstable_cache(
     pax: number,
     roomCode?: string,
     moduleCode?: string,
+    verifiedOnly = false,
   ): Promise<BookingAvailabilityResponse> => {
     if (!hasCoopertoLiveConfig) {
       return mockBookingAvailability(date, pax, roomCode);
@@ -495,7 +496,7 @@ export const getBookingAvailability = unstable_cache(
         day.bands.some((band) => band.slots.length > 0),
       );
 
-      if (hasAnySlots) {
+      if (hasAnySlots || verifiedOnly) {
         return liveAvailability;
       }
 
