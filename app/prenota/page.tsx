@@ -28,7 +28,6 @@ export default function BookingPage() {
   const submitting = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const promo = bookingPromo(date, pax, children, cake);
-  const saturday = new Date(`${date}T12:00:00Z`).getUTCDay() === 6;
   const eventLink = day?.redirectOnEvent && /^https:\/\//i.test(day.redirectUrl ?? "") ? day.redirectUrl : undefined;
   const dates = calendar?.dates ?? defaultNightDates;
   const today = todayIso();
@@ -164,7 +163,6 @@ export default function BookingPage() {
               aria-pressed={selection?.slot === slot} onClick={() => setSelection({ band, slot })}>
               <strong>{slot.time}</strong>{!slot.enabled && <small>Lista d’attesa</small>}
               {bookingSlotEvent(date, slot.time, dates) && <small>{bookingSlotEvent(date, slot.time, dates)}</small>}
-              {(slot.discount?.message || (saturday && slot.time >= "21:30")) && <small>{slot.discount?.message || "10% di sconto"}</small>}
             </button>)}
           </div>
         </fieldset>)}

@@ -23,9 +23,9 @@ export function featuredBookingNight(date: string, dates: NightDates) {
 export function bookingSlotEvent(date: string, time: string, dates: NightDates) {
   const featured = featuredBookingNight(date, dates);
   switch (calendarDay(date).getUTCDay()) {
-    case 3: return featured ? (time >= "21:30" ? featured : undefined) : "Perla Nera 2x1";
+    case 3: return featured && time >= "21:30" ? featured : "Perla Nera 2x1";
     case 4: return time >= "21:00" ? featured : undefined;
-    case 5: return time >= "21:30" ? "Kanta Quiz" : undefined;
+    case 5: return time >= "21:30" ? "KantaQuiz" : undefined;
     case 6: return time >= "21:30" ? "Notte del Capitano" : undefined;
     case 0: return time >= "21:30" ? "Cervellone" : undefined;
   }
