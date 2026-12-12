@@ -293,13 +293,27 @@ function VenuesScreenContent() {
     () => groupVenueHours(primaryVenue?.hours?.Orari),
     [primaryVenue?.hours?.Orari],
   );
-  const exceptions = (primaryVenue?.hours?.Eccezioni ?? [])
-    .map((exception) => ({
-      exception,
-      start: exceptionDate(exception.DataInizio),
-      end: exceptionDate(exception.DataFine),
-    }))
-    .sort((left, right) => (left.start ?? left.end ?? "~").localeCompare(right.start ?? right.end ?? "~"));
+  const exceptions = (primaryVenue?.hours?.Eccezioni ?? []).flatMap((exception) => {
+    const start = exceptionDate(exception.DataInizio);
+    const end = exceptionDate(exception.DataFine);
+    const from = (start ?? end)?.slice(0, 10);
+    if (!from) return [];
+    const through = end?.slice(0, 10) ?? from;
+    const startTime = start?.slice(11, 16);
+    const endTime = end?.slice(11, 16);
+    const closed = exception.Tipologia?.trim().toUpperCase() === "CHIUSURA";
+    const group = closed ? "Chiusure" : startTime && startTime >= "16:00" ? "Aperture cena" : startTime && startTime !== "00:00" ? "Aperture pranzo" : "Altre variazioni";
+    const message = closureMessage(exception.MessaggioChiusura);
+    const rows = [];
+    // Cooperto's date range covers each calendar day, including the last one.
+    for (const cursor = new Date(from); cursor.toISOString().slice(0, 10) <= through; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+      rows.push({ date: cursor.toISOString(), group,
+        hours: startTime && endTime && !(startTime === "00:00" && endTime === "00:00") ? `${startTime} – ${endTime}` : null,
+        message: closed && /^siamo chiusi[.!]?$/i.test(message ?? "") ? undefined : message,
+      });
+    }
+    return rows;
+  }).sort((left, right) => left.date.localeCompare(right.date) || (left.hours ?? "").localeCompare(right.hours ?? ""));
   useHashScroll(`${loading}:${Boolean(primaryVenue)}:${groupedOpeningHours.length}`);
 
   return (
@@ -400,37 +414,24 @@ function VenuesScreenContent() {
             {exceptions.length > 0 && (
               <div className="space-y-3 border-t border-[rgba(255,216,156,0.08)] pt-4">
                 <h3 className="font-semibold text-[var(--text)]">Orari straordinari</h3>
-                <ul className="grid gap-2">
-                  {exceptions.map(({ exception, start, end }, index) => {
-                    const kind = exception.Tipologia?.trim().toLowerCase();
-                    const closed = kind === "chiusura";
-                    const label = closed ? "Chiusura" : kind === "apertura" ? "Apertura" : exception.Tipologia || "Variazione";
-                    const date = start ?? end;
-                    const spansDays = start && end && start.slice(0, 10) !== end.slice(0, 10);
-                    const allDay = closed && start?.slice(11, 16) === "00:00" && end?.slice(11, 16) === "00:00";
-                    const message = closureMessage(exception.MessaggioChiusura);
-                    return (
-                      <li key={`${kind}-${start}-${end}-${index}`} className="panel-muted rounded-2xl px-4 py-3">
-                        <p className="text-xs font-semibold text-[var(--text-muted)]">{label}</p>
-                        <p className="mt-1 text-sm font-semibold text-[var(--text)]">
-                          {date ? exceptionDay.format(new Date(date)) : "Data da definire"}
-                          {spansDays && allDay ? ` – ${exceptionDay.format(new Date(end))}` : ""}
-                        </p>
-                        {!allDay && (start || end) ? (
-                          <p className="mt-1 text-sm text-[var(--text-muted)]">
-                            {start ? start.slice(11, 16) : "Fino alle"}
-                            {start && end ? " – " : " "}
-                            {spansDays ? `${exceptionDay.format(new Date(end))}, ` : ""}
-                            {end ? end.slice(11, 16) : "(fine da definire)"}
-                          </p>
-                        ) : null}
-                        {message && !(closed && /^siamo chiusi[.!]?$/i.test(message)) ? (
-                          <p className="mt-1 text-sm text-[var(--text-muted)]">{message}</p>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
+                {["Chiusure", "Aperture cena", "Aperture pranzo", "Altre variazioni"].map((group) => {
+                  const rows = exceptions.filter((entry) => entry.group === group);
+                  if (!rows.length) return null;
+                  return (
+                    <section key={group} className="space-y-2">
+                      <h4 className="text-sm font-bold uppercase text-[var(--text)]">{group}</h4>
+                      <ul className="grid gap-2">
+                        {rows.map(({ date, hours, message }, index) => (
+                          <li key={`${date}-${hours}-${index}`} className="panel-muted rounded-xl px-4 py-3">
+                            <p className="text-sm font-semibold text-[var(--text)]">{exceptionDay.format(new Date(date))}</p>
+                            {hours && <p className="text-sm text-[var(--text-muted)]">{hours}</p>}
+                            {message && <p className="text-sm text-[var(--text-muted)]">{message}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
               </div>
             )}
           </div>

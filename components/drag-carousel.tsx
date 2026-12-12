@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
-export function DragCarousel({ children, className, label, resetKey }: { children: React.ReactNode; className?: string; label: string; resetKey?: string }) {
+export function DragCarousel({ children, className, label, resetKey, snapOne }: { snapOne?: boolean; children: React.ReactNode; className?: string; label: string; resetKey?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef({ active: false, moved: false, captured: false, startX: 0, startScroll: 0 });
 
@@ -11,12 +11,34 @@ export function DragCarousel({ children, className, label, resetKey }: { childre
     ref.current?.scrollTo({ left: 0, behavior: "auto" });
   }, [resetKey]);
 
+  function finishDrag(cancelled: boolean) {
+    const element = ref.current;
+    const { active, moved, startScroll } = drag.current;
+    drag.current.active = false;
+    drag.current.captured = false;
+    if (!element || !snapOne || !active || !moved) return;
+    const step = element.scrollWidth - element.clientWidth;
+    const stride = step / (element.childElementCount - 1);
+    if (!Number.isFinite(stride) || stride <= 0) { element.style.scrollSnapType = ""; return; }
+    const delta = element.scrollLeft - startScroll;
+    const direction = !cancelled && Math.abs(delta) > stride * .15 ? Math.sign(delta) : 0;
+    element.scrollTo({
+      left: (Math.round(startScroll / stride) + direction) * stride,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    window.setTimeout(() => {
+      if (!drag.current.active) element.style.scrollSnapType = "";
+    }, 500);
+  }
+
   return <div
     ref={ref}
+    style={snapOne ? { touchAction: "pan-y pinch-zoom" } : undefined}
     className={cn("drag-carousel", className)}
     aria-label={label}
     onPointerDown={(event) => {
-      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      if (snapOne) drag.current.moved = false;
+      if ((!snapOne && event.pointerType !== "mouse") || !event.isPrimary || event.button !== 0) return;
       // Links and buttons are valid drag handles: a real drag is suppressed in
       // onClickCapture, while a stationary pointer still activates the card.
       if ((event.target as HTMLElement).closest("input, select, textarea")) return;
@@ -30,20 +52,21 @@ export function DragCarousel({ children, className, label, resetKey }: { childre
       const distance = event.clientX - drag.current.startX;
       if (Math.abs(distance) <= 7 && !drag.current.moved) return;
       if (!drag.current.captured) {
+        if (snapOne) element.style.scrollSnapType = "none";
         element.setPointerCapture(event.pointerId);
         drag.current.captured = true;
       }
       drag.current.moved = true;
-      element.scrollLeft = drag.current.startScroll - distance;
-    }}
-    onPointerUp={(event) => {
-      drag.current.active = false;
-      if (drag.current.captured && ref.current?.hasPointerCapture(event.pointerId)) {
-        ref.current.releasePointerCapture(event.pointerId);
+      let shift = distance;
+      if (snapOne && element.childElementCount > 1) {
+        const stride = (element.scrollWidth - element.clientWidth) / (element.childElementCount - 1);
+        shift = Math.max(-stride, Math.min(stride, distance));
       }
-      drag.current.captured = false;
+      element.scrollLeft = drag.current.startScroll - shift;
     }}
-    onPointerCancel={() => { drag.current.active = false; drag.current.captured = false; }}
+    onPointerUp={() => finishDrag(false)}
+    onPointerCancel={() => finishDrag(true)}
+    onLostPointerCapture={(event) => { if (event.target === event.currentTarget) finishDrag(true); }}
     onClickCapture={(event) => {
       if (drag.current.moved) { event.preventDefault(); event.stopPropagation(); drag.current.moved = false; }
     }}

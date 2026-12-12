@@ -56,11 +56,11 @@ export const tortugaInfoConfig = {
       id: "perla-nera-day",
       weekday: 3,
       day: "MERCOLEDÌ",
-      title: "PERLA NERA DAY 2x1",
+      title: "CENA CON DELITTO E PERLA NERA 2X1",
       description:
-        "Il più venduto del Tortuga, oltre 600 al mese, in formula 2x1.",
+        "Cena con Delitto ogni due settimane. La promo Perla Nera 2x1 è valida tutti i mercoledì.",
       imageUrl:
-        "/images/events/perla-nera-day-mercoledi-tortuga-reggio-emilia.webp",
+        "/images/events/cena-con-delitto.webp",
       detailUrl: "https://tortugabay.it/programmazione/mercoledi",
     },
     {

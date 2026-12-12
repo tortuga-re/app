@@ -12,6 +12,20 @@ export type NightDates = typeof defaultNightDates;
 
 const calendarDay = (date: string) => new Date(`${date}T12:00:00Z`);
 
+export function nextEveningDate(weekday: number, today: string, dates: NightDates) {
+  const first = weekday === 3 ? dates.murderMystery : weekday === 4 ? dates.socialGame : null;
+  if (!first) {
+    const day = calendarDay(today);
+    day.setUTCDate(day.getUTCDate() + (weekday - day.getUTCDay() + 7) % 7);
+    return day.toISOString().slice(0, 10);
+  }
+  const date = calendarDay(first);
+  if (!Number.isFinite(date.getTime()) || date.getUTCDay() !== weekday || date.toISOString().slice(0, 10) !== first) return null;
+  const elapsedDays = (calendarDay(today).getTime() - date.getTime()) / 86400000;
+  date.setUTCDate(date.getUTCDate() + 14 * Math.max(0, Math.ceil(elapsedDays / 14)));
+  return date.toISOString().slice(0, 10);
+}
+
 export function featuredBookingNight(date: string, dates: NightDates) {
   const occurs = (first: string) => date >= first &&
     (calendarDay(date).getTime() - calendarDay(first).getTime()) % (14 * 86400000) === 0;
