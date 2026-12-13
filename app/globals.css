@@ -1011,7 +1011,9 @@ body {
 .admin-shell [class*="text-white/50"],.admin-shell [class*="text-white/40"] { color:var(--text-muted)!important; }
 
 .drag-carousel { cursor:grab; overscroll-behavior-inline:contain; scroll-behavior:smooth; touch-action:pan-x pan-y; user-select:none; }
-.drag-carousel:active { cursor:grabbing; scroll-snap-type:none; }
+.drag-carousel:active { cursor:grabbing; }
+.drag-carousel:not([data-snap-one]):active { scroll-snap-type:none; }
+.drag-carousel[data-snap-one] { touch-action:pan-x pan-y pinch-zoom; scroll-behavior:auto; }
 .drag-carousel a,.drag-carousel button { user-drag:none; -webkit-user-drag:none; }
 .drag-carousel img { pointer-events:none; user-drag:none; -webkit-user-drag:none; user-select:none; -webkit-user-select:none; }
 .home-context-list,.home-actions { display:grid; gap:.7rem; }
